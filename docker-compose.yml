@@ -70,8 +70,68 @@ services:
     depends_on:
       - prometheus
 
+  zabbix-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${ZABBIX_POSTGRES_DB:-zabbix}
+      POSTGRES_USER: ${ZABBIX_POSTGRES_USER:-zabbix}
+      POSTGRES_PASSWORD: ${ZABBIX_POSTGRES_PASSWORD:-zabbix}
+    volumes:
+      - zabbix_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ZABBIX_POSTGRES_USER:-zabbix} -d ${ZABBIX_POSTGRES_DB:-zabbix}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    environment:
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_DB: ${ZABBIX_POSTGRES_DB:-zabbix}
+      POSTGRES_USER: ${ZABBIX_POSTGRES_USER:-zabbix}
+      POSTGRES_PASSWORD: ${ZABBIX_POSTGRES_PASSWORD:-zabbix}
+    depends_on:
+      zabbix-db:
+        condition: service_healthy
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    ports:
+      - "${ZABBIX_WEB_PORT:-8081}:8080"
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_DB: ${ZABBIX_POSTGRES_DB:-zabbix}
+      POSTGRES_USER: ${ZABBIX_POSTGRES_USER:-zabbix}
+      POSTGRES_PASSWORD: ${ZABBIX_POSTGRES_PASSWORD:-zabbix}
+      PHP_TZ: ${ZABBIX_PHP_TZ:-Europe/Warsaw}
+    depends_on:
+      zabbix-db:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_started
+
+  zabbix-init:
+    image: python:3.12-alpine
+    volumes:
+      - ./monitoring/zabbix/provision.py:/provision.py:ro
+    environment:
+      ZABBIX_URL: http://zabbix-web:8080
+      ZABBIX_USER: ${ZABBIX_ADMIN_USER:-Admin}
+      ZABBIX_PASSWORD: ${ZABBIX_ADMIN_PASSWORD:-zabbix}
+      ZABBIX_PROVISION_WAIT_SECONDS: ${ZABBIX_PROVISION_WAIT_SECONDS:-240}
+    command: ["python", "/provision.py"]
+    depends_on:
+      - zabbix-web
+      - zabbix-server
+      - backend
+      - db
+    restart: on-failure
+
 volumes:
   pgdata:
   grafana_data:
   caddy_data:
   caddy_config:
+  zabbix_pgdata:
