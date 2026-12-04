@@ -1,6 +1,6 @@
 # Todoapp
 
-Spring Boot API (JWT + tasks) with a Docker stack: Caddy (TLS + auth rate limit), Postgres, Prometheus, Grafana, plus a React web UI and an Android client.
+Spring Boot API (JWT + tasks) with a Docker stack: Caddy (TLS + auth rate limit), Postgres, Prometheus, Grafana, Zabbix (availability), plus a React web UI and an Android client.
 
 Clients are HTTP-only — they talk to the same JWT task API. Sections below cover **backend / DevOps** and **Android**.
 
@@ -23,7 +23,9 @@ Client (browser / Android / curl)
          Postgres (db)
 ```
 
-Monitoring (separate path): Prometheus scrapes `backend:8080/actuator/prometheus` and `caddy:2019/metrics` → Grafana.
+Monitoring:
+- **Prometheus → Grafana** — application metrics (`/actuator/prometheus`, Caddy metrics)
+- **Zabbix** — availability (backend HTTP `:8080`, Postgres TCP `:5432`)
 
 ## Backend stack
 
@@ -63,6 +65,7 @@ docker compose up -d --build
 | https://localhost | UI + API via Caddy (local cert — browser warning is expected) |
 | http://localhost:3000 | Grafana |
 | http://localhost:9090 | Prometheus |
+| http://localhost:8081 | Zabbix UI (`Admin` / `zabbix` by default) |
 
 Web entry point is Caddy (80/443). Backend is also published on host **8080** so Android (emulator/LAN) can call the API without TLS. Frontend container is not meant for direct host use.
 
@@ -71,6 +74,19 @@ Web entry point is Caddy (80/443). Backend is also published on host **8080** so
 - Spring: `http_server_requests_*`, `jvm_*`, `tasks_rate_limit_rejected_total`
 - Caddy auth rejects: `caddy_http_request_errors_total` (rate_limit middleware; do not confuse with task `429`s proxied through Caddy)
 - Dashboard: Grafana → **Todoapp overview** (HTTP, limits, JVM)
+
+## Zabbix (availability)
+
+Compose services: `zabbix-db`, `zabbix-server`, `zabbix-web`, plus one-shot `zabbix-init` that registers hosts/items via API.
+
+| Host | Check | Meaning |
+|------|--------|---------|
+| `todoapp-backend` | `net.tcp.service[http,backend,8080]` | Backend accepts HTTP on 8080 |
+| `todoapp-db` | `net.tcp.service[tcp,db,5432]` | Postgres accepts TCP on 5432 |
+
+Triggers fire when the last 3 samples are `0` (down). Open **Monitoring → Problems** or the host **Latest data** in the UI. Grey **ZBX** is expected (no Zabbix Agent — simple checks only).
+
+Re-run provisioning after a wipe: `docker compose run --rm zabbix-init`.
 
 ## Android
 
@@ -141,5 +157,6 @@ Open `android/` in Android Studio, sync Gradle, run the `app` configuration.
 | `docker-compose.yml` | All services |
 | `monitoring/prometheus/prometheus.yml` | Scrapes backend + Caddy |
 | `monitoring/grafana/dashboards/` | Dashboard provisioning |
+| `monitoring/zabbix/provision.py` | Auto-registers Zabbix availability checks |
 | `scripts/dev-lan.sh` | Android API base URL for LAN / emulator |
 | `.env` | Secrets |

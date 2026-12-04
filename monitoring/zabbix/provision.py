@@ -143,6 +143,42 @@ def ensure_trigger(auth: str, description: str, expression: str) -> None:
     )
 
 
+def disable_default_zabbix_server_host(auth: str) -> None:
+    """Default image host points at 127.0.0.1:10050 (no agent there) — noisy and irrelevant."""
+    existing = rpc(
+        "host.get",
+        {"filter": {"host": ["Zabbix server"]}, "output": ["hostid", "status"]},
+        auth=auth,
+    )
+    if not existing:
+        return
+    hostid = existing[0]["hostid"]
+    if str(existing[0].get("status")) == "1":
+        return
+    rpc("host.update", {"hostid": hostid, "status": 1}, auth=auth)
+    print("Disabled default host 'Zabbix server' (no local agent on 127.0.0.1)")
+
+
+def remove_agent_items(auth: str, hostids: list[str]) -> None:
+    """Clean up leftover agent items/triggers if agents were removed."""
+    for key in ("agent.ping", "agent.version"):
+        items = rpc(
+            "item.get",
+            {"hostids": hostids, "filter": {"key_": [key]}, "output": ["itemid"]},
+            auth=auth,
+        )
+        if items:
+            rpc("item.delete", [i["itemid"] for i in items], auth=auth)
+    for desc in ("Backend Zabbix agent is down", "Postgres Zabbix agent is down"):
+        triggers = rpc(
+            "trigger.get",
+            {"filter": {"description": [desc]}, "output": ["triggerid"]},
+            auth=auth,
+        )
+        if triggers:
+            rpc("trigger.delete", [t["triggerid"] for t in triggers], auth=auth)
+
+
 def main() -> int:
     print(f"Waiting for Zabbix API at {API} …")
     try:
@@ -151,6 +187,7 @@ def main() -> int:
         print(f"FAILED: {exc}", file=sys.stderr)
         return 1
 
+    disable_default_zabbix_server_host(auth)
     groupid = ensure_group(auth)
 
     backend_id = ensure_host(
@@ -167,6 +204,8 @@ def main() -> int:
         dns="db",
         groupid=groupid,
     )
+
+    remove_agent_items(auth, [backend_id, db_id])
 
     # Simple checks need an explicit host in the key (DNS name on the Compose network).
     ensure_item(
